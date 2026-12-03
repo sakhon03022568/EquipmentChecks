@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ถ่ายรูปเข้า OneDrive อัตโนมัติ</title>
+  <!-- โหลด MSAL.js สำหรับล็อกอิน Microsoft -->
+  <script src="https://alcdn.msauth.net/browser/2.38.0/js/msal-browser.min.js"></script>
+  <style>
+    body { font-family: sans-serif; text-align: center; padding: 20px; background: #f4f4f9; }
+    video, canvas { width: 100%; max-width: 400px; border-radius: 12px; background: #000; }
+    button {
+      padding: 12px 24px; font-size: 16px; margin: 10px; border: none;
+      border-radius: 8px; cursor: pointer; background: #0078d4; color: white;
+    }
+    button:disabled { background: #ccc; }
+    #status { margin-top: 15px; font-weight: bold; color: #333; }
+  </style>
+</head>
+<body>
+
+  <h2>📸 ถ่ายรูปส่งเข้า OneDrive</h2>
+
+  <!-- ปุ่มล็อกอิน -->
+  <button id="loginBtn" onclick="signIn()">1. ล็อกอิน Microsoft</button>
+  <br>
+
+  <!-- กล้อง -->
+  <video id="video" autoplay playsinline style="display:none;"></video>
+  <canvas id="canvas" style="display:none;"></canvas>
+  <br>
+
+  <!-- ปุ่มถ่ายรูป -->
+  <button id="snapBtn" onclick="takeAndUpload()" disabled>2. ถ่ายรูป & อัปโหลด</button>
+  <div id="status">กรุณาล็อกอินก่อนเริ่มใช้งาน</div>
+
+  <script>
+    // *** นำ Client ID จากขั้นตอนที่ 1 มาใส่ตรงนี้ ***
+    const CLIENT_ID = "YOUR_CLIENT_ID_HERE"; 
+    const REDIRECT_URI = window.location.origin + window.location.pathname;
+
+    const msalConfig = {
+      auth: {
+        clientId: CLIENT_ID,
+        authority: "https://login.microsoftonline.com/common",
+        redirectUri: REDIRECT_URI
+      }
+    };
+
+    const msalInstance = new msal.PublicClientApplication(msalConfig);
+    const loginRequest = { scopes: ["Files.ReadWrite"] };
+    let accessToken = null;
+
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const statusText = document.getElementById('status');
+
+    // 1. ฟังก์ชันล็อกอิน
+    async function signIn() {
+      try {
+        const loginResponse = await msalInstance.loginPopup(loginRequest);
+        accessToken = loginResponse.accessToken;
+        statusText.innerText = "✅ ล็อกอินสำเร็จ! กำลังเปิดกล้อง...";
+        document.getElementById('loginBtn').style.display = 'none';
+        startCamera();
+      } catch (error) {
+        statusText.innerText = "❌ ล็อกอินไม่สำเร็จ: " + error.message;
+      }
+    }
+
+    // 2. ฟังก์ชันเปิดกล้อง (เน้นกล้องหลังสำหรับมือถือ)
+    async function startCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" },
+          audio: false
+        });
+        video.srcObject = stream;
+        video.style.display = 'inline-block';
+        document.getElementById('snapBtn').disabled = false;
+        statusText.innerText = "พร้อมถ่ายรูปแล้ว";
+      } catch (err) {
+        statusText.innerText = "❌ ไม่สามารถเปิดกล้องได้: " + err.message;
+      }
+    }
+
+    // 3. ถ่ายรูปและอัปโหลดขึ้น OneDrive ทันที
+    async function takeAndUpload() {
+      if (!accessToken) return;
+
+      statusText.innerText = "⏳ กำลังถ่ายและอัปโหลด...";
+      document.getElementById('snapBtn').disabled = true;
+
+      // วาดภาพจากวิดีโอลง Canvas
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0);
+
+      // แปลงเป็นไฟล์รูปภาพ (Blob)
+      canvas.toBlob(async (blob) => {
+        const fileName = `Photo_${new Date().toISOString().replace(/[:.]/g, '-')}.jpg`;
+        // อัปโหลดไปยังโฟลเดอร์ CameraUploads ใน OneDrive
+        const uploadUrl = `https://graph.microsoft.com/v1.0/me/drive/root:/CameraUploads/${fileName}:/content`;
+
+        try {
+          const response = await fetch(uploadUrl, {
+            method: 'PUT',
+            headers: {
+              'Authorization': `Bearer ${accessToken}`,
+              'Content-Type': 'image/jpeg'
+            },
+            body: blob
+          });
+
+          if (response.ok) {
+            statusText.innerText = `✅ บันทึกรูป "${fileName}" ลง OneDrive เรียบร้อย!`;
+          } else {
+            const errData = await response.json();
+            statusText.innerText = `❌ อัปโหลดพลาด: ${errData.error.message}`;
+          }
+        } catch (error) {
+          statusText.innerText = "❌ เกิดข้อผิดพลาดในการเชื่อมต่อ: " + error.message;
+        } finally {
+          document.getElementById('snapBtn').disabled = false;
+        }
+      }, 'image/jpeg', 0.9);
+    }
+  </script>
+</body>
+</html>
